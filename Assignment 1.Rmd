@@ -1,0 +1,161 @@
+---
+title: "Assignment 1"
+author: "Deepak Ramesh"
+date: "Date prepared"
+output:
+    prettydoc::html_pretty:
+    theme: tactile
+    highlight: github
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+## Question 1
+
+
+The dataset **E-MTAB-9484** comes from a *transcriptomics* experiment that investigates how gene expression changes under different experimental conditions involving RNA interference, drug treatment, and dosage.
+
+Each sample in the study is described using three main experimental factors:
+
+whether RNA interference was applied (or which type of knockdown was used)
+which compound or treatment was given
+the dose or concentration of the treatment
+
+Together, these factors form a factorial experimental design, meaning that different combinations of RNA interference, compound, and dose are tested across samples.
+
+I have also added the warning to be set as false which could remove the warning message to be removed from the the html output    
+The library included in this code were *BioStudies* which used to obtain data and the other library i have used was the *knitr*
+```{r Q1 code, message = FALSE,warning=FALSE}
+library(BioStudies)
+library(knitr)
+files= getBio("E-MTAB-9484",path="data")
+files
+Table =read.table("data/E-MTAB-9484.sdrf.txt",header=TRUE,  sep="\t")
+rna_interference = factor(Table$Factor.Value.RNA.interference.)
+compound = factor(Table$Factor.Value.compound.)
+dose = factor(Table$Factor.Value.dose.)
+sample_names=Table$Source.Name
+t2=data.frame(
+  Rna_Interference=rna_interference,
+  Compound=compound,
+  Dose=dose,
+  Row.names = sample_names
+)
+t2=unique(t2)
+kable(t2)
+```
+
+## Question 2
+
+In this question, I import an RNA-seq count dataset using the miodin framework and export the quality control plots generated during preprocessing.
+The dataset contains RNA-seq read counts for samples belonging to two experimental groups: CompoundA (control) and CompoundB (case). I first load the count matrix into R, setting gene identifiers as row names. Genes that show zero counts across all samples are then removed, since they carry no informative signal for differential expression analysis and would only add noise to downstream steps.
+The sample names are extracted from the column headers of the count matrix, as they encode the group each sample belongs to (e.g. CompoundA_1, CompoundB_1). A sample metadata table is then constructed, assigning each sample to its corresponding experimental group. This table is essential for miodin to correctly associate expression values with their biological conditions. An assay table is also created, which maps each sample name to its corresponding data column in the count file — this ensures the expression data is correctly linked to sample metadata throughout the workflow.
+A case-control study design is defined using studyDesignCaseControl(), with CompoundB set as the case group and CompoundA as the control. This formally specifies the contrast of interest — the difference in gene expression attributable to the compound treatment.
+A reproducible miodin workflow is then built using importProcessedData() to load the count data, followed by processSequencingData() with filterLowCount = TRUE. This filtering step removes genes with very low counts across samples, which are unreliable for statistical testing due to high variability and low power. Using a workflow ensures every preprocessing step is documented and can be rerun identically.
+Finally, the workflow is executed and the dataset is exported to the project folder. This export generates the quality control reports — including the PCA plot and sample heatmap — which are inspected in Question 3 to assess 
+data quality before downstream analysis.
+
+```{r Q2 code, message = FALSE,warning=FALSE}
+
+library(miodin)
+
+#to read the file
+count = read.table("a25deera_rnaseq.txt",
+                   header = TRUE,
+                   sep = "\t",
+                   row.names = 1,
+                   ) 
+#extract the sample names
+samp =colnames(count)
+# Remove genes with all zero counts
+count <- count[rowSums(count) > 0, ]
+
+# Define groups
+group <- factor(c(rep("CompoundA", 9), rep("CompoundB", 9)))
+# Create sample table
+Table <- data.frame(
+  SampleName = samp,
+  SamplingPoint = "sp1",
+  Group = group,
+  stringsAsFactors = FALSE
+)
+# Create assay table
+assayTable <- data.frame(
+  SampleName = samp,
+  DataFile = "a25deera_rnaseq.txt",
+  DataColumn = samp,
+  stringsAsFactors = FALSE
+)
+# Check matching
+all(colnames(count) == Table$SampleName)
+#moidin project
+mp=MiodinProject(
+  name ="Q2",
+  authour ="Deepak Ramesh",
+  path =" ."
+)
+# study design
+ms <- studyDesignCaseControl(
+  studyName = "compound_study",           # Name of the study
+  factorName = "Group",                   # Column name in sampleTable
+  caseName = "CompoundB",                 # The treatment/case group
+  controlName = "CompoundA",              # The control group
+  contrastName = "Treatment_Effect",      # Name for the comparison
+  numCase = sum(group == "CompoundB"),    # Number of case samples
+  numControl = sum(group == "CompoundA"), # Number of control samples
+  paired = "",                            # data not paired
+  sampleTable = Table,                    # sample table
+  assayTable = assayTable,                # assay table
+  assayTableName = "RNAseq"               # Name for this assay type
+)
+insert(ms, mp)
+
+# Create a workflow
+mw <- MiodinWorkflow(name = "RNAseq_analysis")
+
+# Add modules to the workflow
+mw <- mw + importProcessedData(
+  name = "import_counts",
+  experiment = "sequencing",
+  dataType = "rna",
+  studyName = "compound_study",
+  assayName = "RNAseq",
+  datasetName = "my_compound_dataset",
+  contrastName = "Treatment_Effect"
+) %>% processSequencingData(
+  name = "process_counts",
+  contrastName = "Treatment_Effect",
+  filterLowCount = TRUE
+)
+
+# Insert workflow into project
+mw <- insert(mw, mp)
+
+# Execute the workflow
+mw <- execute(mw)
+
+
+
+# Export the dataset (this creates the QC plots)
+export(mp, "dataset", "my_compound_dataset")
+```
+
+## Question 3
+To check the Quality of the the RNA-seq Dataset:
+After Running the **Miodin**workflow i went to the project folder : Exports – Datasets – DatasetName – qualityReports – AssayName – Count data.
+Inside was a  heatmap and pca plot which are both attached below 
+**PCA Plot**
+The PCA plot reduces the complexity of the data by PC1 (Principal Component 1) explains the largest source of variation between sample
+PC2 (Principal Component 2) explains the second largest source which is a bit low compared to PC1, but still useful
+Total variance captured by this plot = 32%, which is typical for RNA-seq PCA.
+The PCA shows clear separation between CompoundA and CompoundB along PC1, indicating that treatment is the primary source of variation, with generally consistent replicates but a few potential outliers.
+
+```{r, Fig 1, message = FALSE, fig.align='center', fig.cap='Figure 1: RNAseq Count data PCA', out.height=768, out.width=768, fig.pos='H'}
+knitr::include_graphics("Q2\\exports\\datasets\\my_compound_dataset\\qualityReports\\RNAseq\\Count data\\my_compound_dataset RNAseq Count data PCA.pdf") 
+```
+The sample heatmap shows a good quality dataset where CompoundA and CompoundB samples each form distinct, highly correlated clusters — confirmed by the clean separation in the hierarchical dendrogram and warm-coloured within-group blocks — while the cool/blue off-diagonal region indicates clear separation between the two groups, which is ideal for downstream differential analysis. However, two potential outliers were identified: CompoundA_3 is the most concerning, clustering separately from all other CompoundA samples and correlating unusually with CompoundB, and is recommended for removal prior to further analysis; CompoundB_4 also sits apart from its group and should be inspected but may be retained depending on its raw QC metrics. Overall, after addressing these outliers, the dataset is well-suited for robust downstream analysis.
+```{r, Fig 2, message = FALSE, fig.align='center', fig.cap='Figure 2: RNAseq Count data Sample heatmap', out.height=768, out.width=768, fig.pos='H'}
+knitr::include_graphics("Q2\\exports\\datasets\\my_compound_dataset\\qualityReports\\RNAseq\\Count data\\my_compound_dataset RNAseq Count data Sample heatmap.pdf")
+```
